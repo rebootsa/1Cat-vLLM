@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
@@ -648,8 +649,8 @@ class OffloadingConnectorScheduler:
                     )
                     return None
 
-        logger.debug(
-            "Request %s hit %s offloaded tokens after %s GPU hit tokens",
+        (logger.info if os.environ.get("PFXDBG") else logger.debug)(
+            "PFXDBG offload Request %s hit %s offloaded tokens after %s GPU hit tokens",
             req_status.req.request_id,
             num_hit_tokens,
             num_computed_tokens,

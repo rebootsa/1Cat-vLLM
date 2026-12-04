@@ -597,6 +597,8 @@ class KVCacheManager:
                                 pinned_parents.append(p_blk)
                 sources.append(group_sources)
             if len(sources) != len(managers):
+                if _os.environ.get("PFXDBG"):
+                    logger.info("PFXDBG snapskip req=%s boundary=%d groups=%d/%d", request.request_id, boundary, len(sources), len(managers))
                 continue
             demand = {g: len(blocks) for g, blocks in enumerate(sources)}
             while not self._can_allocate(demand):
@@ -624,6 +626,8 @@ class KVCacheManager:
                 isinstance(m, CircularBufferManager) or boundary % m.block_size != 0
                 for m in managers
             ]
+            if _os.environ.get("PFXDBG"):
+                logger.info("PFXDBG snapins req=%s boundary=%d", request.request_id, boundary)
             cache.insert(
                 PartialEntry(
                     key=key,
@@ -989,11 +993,23 @@ class KVCacheManager:
             request.shared_prefix_boundary = 0
             return self.empty_kv_cache_blocks, 0
 
+        _dbg_full_hit = num_new_computed_tokens
         partial = self._partial_prefix_hit(
             request, num_new_computed_tokens, max_cache_hit_length
         )
         if partial is not None:
             computed_blocks, num_new_computed_tokens = partial
+        if _os.environ.get("PFXDBG"):  # local diagnostic
+            logger.info(
+                "PFXDBG gpuhit req=%s tokens=%d max_hit=%d block_hit=%d "
+                "partial=%s final=%d boundary=%s bnds=%s pentries=%s",
+                request.request_id, request.num_tokens, max_cache_hit_length,
+                _dbg_full_hit, partial is not None, num_new_computed_tokens,
+                request.shared_prefix_boundary,
+                getattr(request, "prefix_cache_boundaries", None),
+                [(e.length, e.ready_step) for e in self.partial_cache.entries.values()]
+                if self.partial_cache is not None else None,
+            )
 
         if self.log_stats:
             assert self.prefix_cache_stats is not None
@@ -1273,6 +1289,8 @@ class KVCacheManager:
                 self._pending_snapshots.append(
                     (request, step_end, request.num_preemptions)
                 )
+                if _os.environ.get("PFXDBG"):
+                    logger.info("PFXDBG snapq req=%s step_end=%d", request.request_id, step_end)
 
         return self.create_kv_cache_blocks(new_blocks)
 

@@ -749,6 +749,8 @@ class Scheduler(SchedulerInterface):
             ),
             default=end,
         )
+        if os.environ.get("PFXDBG") and getattr(request, "prefix_cache_boundaries", None) and start < request.num_prompt_tokens:
+            logger.info("PFXDBG chunk req=%s start=%d end=%d bnds=%s", request.request_id, start, end, request.prefix_cache_boundaries)
         return max(end - start, 0)
 
     def schedule(self) -> SchedulerOutput:
@@ -1635,6 +1637,15 @@ class Scheduler(SchedulerInterface):
                     num_computed_tokens = (
                         num_new_local_computed_tokens + num_external_computed_tokens
                     )
+                    if os.environ.get("PFXDBG"):  # local diagnostic
+                        logger.info(
+                            "PFXDBG sched req=%s tokens=%d local=%d external=%d "
+                            "async=%s boundary=%s",
+                            request.request_id, request.num_tokens,
+                            num_new_local_computed_tokens,
+                            num_external_computed_tokens, load_kv_async,
+                            getattr(request, "shared_prefix_boundary", None),
+                        )
                     assert num_computed_tokens <= request.num_tokens
 
                     # Track first scheduled prefill, not post-preemption repeat prefills
