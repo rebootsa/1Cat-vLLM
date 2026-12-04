@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import itertools
+import os as _os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, overload
@@ -39,6 +40,13 @@ from vllm.v1.metrics.stats import PrefixCacheStats
 from vllm.v1.request import Request
 
 logger = init_logger(__name__)
+# Local fix: 1.6.0 pins every full-block parent of a partial snapshot and
+# counts it against the 25%-of-pool budget. With 4096-token blocks and ~58K-token
+# chats one entry already exceeds the budget, so each new snapshot (e.g. the
+# decode checkpoint) evicts the prompt-end one and every follow-up turn
+# recomputes from the last full block. PFX_NO_PIN=1 restores the 1.5.3
+# behaviour: no pinning; parents are re-validated at lookup time.
+_PFX_NO_PIN = bool(_os.environ.get("PFX_NO_PIN"))
 
 
 class KVPartialHitDriftError(Exception):
@@ -397,8 +405,13 @@ class KVCacheManager:
         if self.partial_cache is None or not request.prefix_cache_boundaries:
             return ()
         hashed = len(request.block_hashes) * self.hash_block_size
+        # PFX_KEEP_PROMPT_END=1: keep the prompt-end boundary even when a decode
+        # checkpoint is expected; the decode checkpoint never matches an identical
+        # re-sent prompt (regenerate / retry), so that request would recompute
+        # the whole tail block.
         coalesce_gen_tail = (
-            start > 0
+            not _os.environ.get("PFX_KEEP_PROMPT_END")
+            and start > 0
             and self._enable_decode_ckpt
             and end == request.num_prompt_tokens
             and (request.max_tokens or 0) >= 64
@@ -580,7 +593,8 @@ class KVCacheManager:
                     for p_blk in parents:
                         if p_blk.block_id not in seen_parent_ids:
                             seen_parent_ids.add(p_blk.block_id)
-                            pinned_parents.append(p_blk)
+                            if not _PFX_NO_PIN:  # see PFX_NO_PIN above
+                                pinned_parents.append(p_blk)
                 sources.append(group_sources)
             if len(sources) != len(managers):
                 continue
@@ -784,7 +798,8 @@ class KVCacheManager:
                         for p_blk in parents:
                             if p_blk.block_id not in seen_parent_ids:
                                 seen_parent_ids.add(p_blk.block_id)
-                                pinned_parents.append(p_blk)
+                                if not _PFX_NO_PIN:  # see PFX_NO_PIN above
+                                    pinned_parents.append(p_blk)
                     non_mamba_sources[gid] = group_sources
                 if ok:
                     parity = (boundary // 64) & 1

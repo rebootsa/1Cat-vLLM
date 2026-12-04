@@ -29,6 +29,7 @@ Entries hold one reference on each of their blocks and are released in LRU
 order, or when the block pool runs short.
 """
 
+import os as _os
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -63,6 +64,8 @@ def tail_mm_items(
         and start < feature.mm_position.offset + feature.mm_position.length
     )
 
+
+_PFX_LRU = bool(_os.environ.get("PFX_LRU"))
 
 @dataclass
 class PartialEntry:
@@ -160,10 +163,15 @@ class PartialPrefixCache:
         """
         if not self.entries:
             return False
-        for key, entry in self.entries.items():
-            if entry is not protected and entry.hit_count == 0:
-                self._remove(key)
-                return True
+        # Local fix: unhit-first eviction lets a stale, already-hit chat keep
+        # its entries while a new chat's prompt-end snapshot is evicted by its
+        # own decode snapshot. PFX_LRU=1 = plain LRU (1.5.3 behaviour); lookup()
+        # already moves hit entries to the end.
+        if not _PFX_LRU:
+            for key, entry in self.entries.items():
+                if entry is not protected and entry.hit_count == 0:
+                    self._remove(key)
+                    return True
         for key, entry in self.entries.items():
             if entry is not protected:
                 self._remove(key)
